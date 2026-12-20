@@ -1,0 +1,107 @@
+import csv
+import json
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+API_URL = "https://little-fire-d0a2.moaz01206570606.workers.dev/api/logins"
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("Admin Viewer")
+        self.geometry("920x520")
+        self.configure(bg="#0f172a")
+        self.records = []
+
+        bar = tk.Frame(self, bg="#1e293b", padx=10, pady=10)
+        bar.pack(fill="x")
+
+        tk.Label(bar, text="Token:", bg="#1e293b", fg="#e2e8f0").pack(side="left")
+        self.token = tk.Entry(bar, show="*", width=18, bg="#0f172a", fg="#fff", insertbackground="#fff")
+        self.token.insert(0, "1234")
+        self.token.pack(side="left", padx=6)
+
+        tk.Button(bar, text="اتصال وجلب", command=self.load, bg="#6366f1", fg="#fff", relief="flat", padx=10).pack(side="left", padx=4)
+        tk.Button(bar, text="تصدير CSV", command=self.export_csv, bg="#334155", fg="#fff", relief="flat", padx=10).pack(side="left", padx=4)
+        tk.Button(bar, text="مسح الكل", command=self.clear_all, bg="#ef4444", fg="#fff", relief="flat", padx=10).pack(side="left", padx=4)
+
+        self.status = tk.Label(bar, text="جاهز", bg="#1e293b", fg="#fde68a")
+        self.status.pack(side="right", padx=6)
+
+        cols = ("#", "name", "email", "password", "time")
+        self.tree = ttk.Treeview(self, columns=cols, show="headings")
+        for c, t in zip(cols, ["#", "الاسم", "البريد", "كلمة المرور", "الوقت"]):
+            self.tree.heading(c, text=t)
+        self.tree.pack(fill="both", expand=True, padx=10, pady=10)
+        self.tree.bind("<Double-1>", self.copy_pw)
+
+    def req(self, method="GET"):
+        headers = {"Accept": "application/json"}
+        tok = self.token.get().strip()
+        if tok:
+            headers["Authorization"] = f"Bearer {tok}"
+        r = Request(API_URL, method=method, headers=headers)
+        with urlopen(r, timeout=15) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+    def load(self):
+        try:
+            data = self.req("GET")
+            self.records = data if isinstance(data, list) else (data.get("records") or data.get("data") or [])
+            self.tree.delete(*self.tree.get_children())
+            for i, r in enumerate(self.records, 1):
+                self.tree.insert("", "end", values=(
+                    i,
+                    r.get("name", ""),
+                    r.get("email", ""),
+                    r.get("password", ""),
+                    r.get("timeText") or r.get("time") or "-",
+                ))
+            self.status.config(text=f"متصل ({len(self.records)})")
+        except HTTPError as e:
+            self.status.config(text=f"HTTP {e.code}")
+            messagebox.showerror("رد السيرفر", f"الرابط رجّع {e.code}. تأكد أن الـ Worker يدعم /api/logins.")
+        except URLError as e:
+            self.status.config(text="خطأ شبكة")
+            messagebox.showerror("اتصال", str(e.reason))
+        except Exception as e:
+            self.status.config(text="ليس JSON")
+            messagebox.showerror("بيانات", str(e))
+
+    def copy_pw(self, _e):
+        sel = self.tree.selection()
+        if sel:
+            vals = self.tree.item(sel[0], "values")
+            if len(vals) >= 4:
+                self.clipboard_clear()
+                self.clipboard_append(vals[3])
+                self.status.config(text="تم نسخ كلمة المرور")
+
+    def clear_all(self):
+        if not messagebox.askyesno("تأكيد", "مسح كل السجلات؟"):
+            return
+        try:
+            self.req("DELETE")
+            self.records = []
+            self.tree.delete(*self.tree.get_children())
+            self.status.config(text="تم المسح")
+        except Exception as e:
+            messagebox.showerror("خطأ", str(e))
+
+    def export_csv(self):
+        p = filedialog.asksaveasfilename(defaultextension=".csv", initialfile="logins.csv")
+        if not p:
+            return
+        with open(p, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f)
+            w.writerow(["name", "email", "password", "time"])
+            for r in self.records:
+                w.writerow([r.get("name", ""), r.get("email", ""), r.get("password", ""), r.get("timeText") or r.get("time") or ""])
+        self.status.config(text="تم التصدير")
+
+
+if __name__ == "__main__":
+    App().mainloop()
